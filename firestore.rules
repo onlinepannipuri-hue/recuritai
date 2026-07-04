@@ -1,0 +1,126 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default catch-all: deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isRecruiter() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+        getUserData().role == 'recruiter'
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+        getUserData().role == 'admin'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- USERS COLLECTION ---
+    match /users/{userId} {
+      // Users can read their own profiles. Recruiter or Admin can view user profiles for candidate reviews.
+      allow get: if isSignedIn() && (isOwner(userId) || isRecruiter() || isAdmin());
+      // For list queries, we restrict viewing users based on roles (no blanket list scrapers allowed)
+      allow list: if isSignedIn() && (isRecruiter() || isAdmin());
+      
+      // Allow creation of a profile if it's the user themselves
+      allow create: if isSignedIn() && isOwner(userId) && isValidId(userId);
+      
+      // Allow updates if they own the profile and aren't escalating roles, or if they are admin
+      allow update: if isSignedIn() && (
+        (isOwner(userId) && request.resource.data.role == resource.data.role) || 
+        isAdmin()
+      );
+      
+      allow delete: if isAdmin();
+    }
+
+    // --- JOBS COLLECTION ---
+    match /jobs/{jobId} {
+      // Anyone signed in can read jobs
+      allow read: if isSignedIn();
+      // Recruiters or Admins can write
+      allow write: if isRecruiter() || isAdmin();
+    }
+
+    // --- APPLICATIONS COLLECTION ---
+    match /applications/{appId} {
+      // Candidates can read their own applications. Recruiters/Admins can read all.
+      allow read: if isSignedIn() && (
+        resource.data.candidateId == request.auth.uid || 
+        isRecruiter() || 
+        isAdmin()
+      );
+      
+      // Candidates can submit their applications
+      allow create: if isSignedIn() && (
+        request.resource.data.candidateId == request.auth.uid ||
+        isRecruiter() ||
+        isAdmin()
+      );
+
+      // Recruiters/Admins can update application status, candidates can cancel their own application
+      allow update: if isSignedIn() && (
+        isRecruiter() || 
+        isAdmin() || 
+        (resource.data.candidateId == request.auth.uid && request.resource.data.status == 'cancelled')
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // --- INTERVIEWS COLLECTION ---
+    match /interviews/{interviewId} {
+      // Candidates can view interviews scheduled for their own applications
+      allow read: if isSignedIn();
+      allow write: if isRecruiter() || isAdmin();
+    }
+
+    // --- NOTIFICATIONS COLLECTION ---
+    match /notifications/{notifId} {
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || 
+        isAdmin()
+      );
+      // Create is allowed by recruiters, admin or users themselves (like system automation)
+      allow create: if isSignedIn();
+      // Users can mark their own notifications as read
+      allow update: if isSignedIn() && (
+        resource.data.userId == request.auth.uid && 
+        request.resource.data.read == true
+      );
+      allow delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || 
+        isAdmin()
+      );
+    }
+
+    // --- ACTIVITY LOGS COLLECTION ---
+    match /activityLogs/{logId} {
+      allow read: if isSignedIn() && (isRecruiter() || isAdmin());
+      allow write: if isSignedIn();
+    }
+  }
+}

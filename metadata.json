@@ -1,0 +1,6 @@
+{
+  "name": "RecruitAI",
+  "description": "A production-ready AI-powered hiring platform designed for startups and enterprises, featuring resume parsing, candidate scoring, automated matching, and custom workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
